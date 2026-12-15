@@ -1,0 +1,12 @@
+# Dependencies
+node_modules/
+
+# Environment / secrets (keep .env.example committed)
+.env
+.env.local
+.env.*.local
+
+# OS / editor junk
+.DS_Store
+.vscode/*
+!.vscode/settings.json

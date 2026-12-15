@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Video Harness — OpenRouter AI Production</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">🎬</div>
+      <div class="brand-name">Video Harness</div>
+    </div>
+    <nav>
+      <button class="nav-item active" data-section="dashboard">Dashboard</button>
+      <button class="nav-item" data-section="discover">Discover Models</button>
+      <button class="nav-item" data-section="generate">Generate</button>
+      <button class="nav-item" data-section="projects">Projects</button>
+      <button class="nav-item" data-section="costs">Costs</button>
+      <button class="nav-item" data-section="settings">Settings</button>
+    </nav>
+    <div class="api-status" id="apiStatus">
+      <div class="status-dot"></div>
+      <span id="apiStatusText">Checking OpenRouter...</span>
+    </div>
+  </div>
+
+  <div class="main">
+    <!-- Dashboard -->
+    <section id="section-dashboard" class="section active">
+      <h1>Dashboard</h1>
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-value" id="statProjects">-</div>
+          <div class="stat-label">Projects</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="statSpend">$0.00</div>
+          <div class="stat-label">Total Spent</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value" id="statAssets">-</div>
+          <div class="stat-label">Assets Generated</div>
+        </div>
+      </div>
+      <div class="quick-actions">
+        <h3>Quick Start</h3>
+        <button class="btn btn-primary" onclick="app.showSection('generate')">Generate</button>
+        <button class="btn btn-outline" onclick="app.showSection('discover')">Browse Models</button>
+        <button class="btn btn-outline" onclick="app.showSection('projects')">View Projects</button>
+      </div>
+    </section>
+
+    <!-- Discover Models -->
+    <section id="section-discover" class="section">
+      <h1>Discover Models</h1>
+      <div class="filter-bar">
+        <label for="modelCategoryFilter">Category</label>
+        <select id="modelCategoryFilter">
+          <option value="">All Categories</option>
+          <option value="video">🎬 Video</option>
+          <option value="image">🖼️ Image</option>
+          <option value="audio">🔊 Audio / TTS</option>
+          <option value="speech">🗣️ Speech / TTS</option>
+          <option value="text">💬 Text (LLM)</option>
+        </select>
+        <button class="btn btn-primary" onclick="app.refreshModels()">Refresh</button>
+      </div>
+      <div class="model-note">
+        <p><strong>OpenRouter Model Catalog:</strong> OpenRouter's model catalog changes frequently. If you don't see the video/image/audio model you're looking for, it may not be available in OpenRouter's catalog right now.</p>
+        <p>You can still use <strong>any OpenRouter model ID</strong> by typing it manually in the Generate forms (Video/Image/Audio tabs) - the harness will route it to the correct OpenRouter endpoint based on the model category.</p>
+        <p><a href="https://openrouter.ai/models" target="_blank" rel="noopener">Browse all OpenRouter models →</a></p>
+      </div>
+      <div class="manual-model-section">
+        <label for="manualModelId">Or type any OpenRouter model ID to test:</label>
+        <div style="display:flex; gap:0.5rem;">
+          <input type="text" id="manualModelId" placeholder="e.g. black-forest-labs/flux-1-dev" class="model-manual-input">
+          <button class="btn btn-primary btn-sm" onclick="app.testManualModel()">Test Model</button>
+        </div>
+        <div id="manualModelResult" style="margin-top:0.5rem; font-size:0.85rem;"></div>
+      </div>
+      <div id="modelsGrid" class="models-grid">Loading models...</div>
+    </section>
+
+    <!-- Generate -->
+    <section id="section-generate" class="section">
+      <h1>Generate</h1>
+      <div class="generate-tabs">
+        <button class="tab active" data-tab="video">Video</button>
+        <button class="tab" data-tab="image">Image</button>
+        <button class="tab" data-tab="audio">Audio</button>
+      </div>
+
+      <!-- Video Form -->
+      <div id="form-video" class="gen-form">
+        <div class="form-row">
+          <label for="genVideoProject">Project</label>
+          <select id="genVideoProject" onchange="app.onProjectChange('video')"></select>
+        </div>
+        <div class="form-row">
+          <label for="genVideoPrompt">Prompt</label>
+          <textarea id="genVideoPrompt" rows="4" placeholder="e.g. Cinematic drone shot of a neon-lit Tokyo street at night, cyberpunk style. Use @input1 to reference an uploaded video."></textarea>
+          <div class="input-hint" id="videoInputHint">Tip: Reference inputs as @input1, @input2 in your prompt.</div>
+        </div>
+        <div class="form-row">
+          <label for="genVideoModel">Model (video only)</label>
+          <div class="model-search-wrapper">
+            <input type="text" id="genVideoModelSearch" placeholder="Search models..." class="model-search-input">
+            <select id="genVideoModel"><option value="">Select model</option></select>
+          </div>
+          <div id="genVideoModelHint" class="model-hint">No video models available on OpenRouter right now. OpenRouter's catalog changes frequently — check back later or use the Discover Models page to see what's live.</div>
+          <div class="model-info" id="genVideoModelInfo" style="display:none;">
+            <div class="model-info-row">
+              <span class="model-info-label">Model source:</span>
+              <span class="model-info-value" id="genVideoModelSource"></span>
+            </div>
+            <div class="model-info-row">
+              <span class="model-info-label">Selected model:</span>
+              <span class="model-info-value" id="genVideoSelectedModel"></span>
+            </div>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="genVideoDuration">Duration (seconds)</label>
+          <input type="number" id="genVideoDuration" value="10" min="1" max="30">
+        </div>
+        <div class="form-row">
+          <label for="genVideoAspect">Aspect Ratio</label>
+          <select id="genVideoAspect">
+            <option value="16:9">16:9</option>
+            <option value="9:16">9:16</option>
+            <option value="1:1">1:1</option>
+          </select>
+        </div>
+
+        <!-- Input References Section -->
+        <div class="input-section">
+          <h3>📎 Input References</h3>
+          <p class="input-section-desc">Add existing project assets as inputs. Reference them in your prompt as @input1, @input2, etc.</p>
+          <div class="input-controls">
+            <select id="genVideoInputAsset" placeholder="Select an asset"></select>
+            <button class="btn btn-primary btn-sm" onclick="app.addInputRef('video')">Add Input</button>
+          </div>
+          <div id="genVideoInputChips" class="input-chips"></div>
+          <input type="hidden" id="genVideoInputsJson" value="{}">
+        </div>
+
+        <!-- Video Reference Upload Section -->
+        <div class="upload-section">
+          <h3>📤 Upload Reference Video</h3>
+          <div class="form-row">
+            <input type="file" id="genVideoFileUpload" accept="video/*">
+            <button class="btn btn-primary btn-sm" onclick="app.addUpload('video', 'genVideoFileUpload', 'video')">Add Upload</button>
+          </div>
+          <div id="genVideoUploadChips" class="input-chips"></div>
+          <input type="hidden" id="genVideoUploadsJson" value="{}">
+        </div>
+
+        <!-- Image Reference Upload Section -->
+        <div class="upload-section">
+          <h3>📤 Upload Reference Image</h3>
+          <div class="form-row">
+            <input type="file" id="genVideoImageUpload" accept="image/*">
+            <button class="btn btn-primary btn-sm" onclick="app.addUpload('video', 'genVideoImageUpload', 'image')">Add Upload</button>
+          </div>
+          <div id="genVideoImageUploadChips" class="input-chips"></div>
+          <input type="hidden" id="genVideoImageUploadsJson" value="{}">
+        </div>
+
+        <button class="btn btn-primary btn-large" onclick="app.generateVideo()">Generate Video</button>
+        <div id="genVideoResult" class="result-box"></div>
+      </div>
+
+      <!-- Image Form -->
+      <div id="form-image" class="gen-form hidden">
+        <div class="form-row">
+          <label for="genImageProject">Project</label>
+          <select id="genImageProject" onchange="app.onProjectChange('image')"></select>
+        </div>
+        <div class="form-row">
+          <label for="genImagePrompt">Prompt</label>
+          <textarea id="genImagePrompt" rows="4" placeholder="e.g. A cyberpunk street scene, neon lights, cinematic lighting. Reference @input1 as style guide."></textarea>
+          <div class="input-hint" id="imageInputHint">Tip: Reference inputs as @input1, @input2 in your prompt.</div>
+        </div>
+        <div class="form-row">
+          <label for="genImageModel">Model (image only)</label>
+          <div class="model-search-wrapper">
+            <input type="text" id="genImageModelSearch" placeholder="Search models..." class="model-search-input">
+            <select id="genImageModel"><option value="">Select model</option></select>
+          </div>
+          <div id="genImageModelHint" class="model-hint">No image models available on OpenRouter right now. OpenRouter's catalog changes frequently — check back later or use the Discover Models page to see what's live.</div>
+          <div class="model-info" id="genImageModelInfo" style="display:none;">
+            <div class="model-info-row">
+              <span class="model-info-label">Model source:</span>
+              <span class="model-info-value" id="genImageModelSource"></span>
+            </div>
+            <div class="model-info-row">
+              <span class="model-info-label">Selected model:</span>
+              <span class="model-info-value" id="genImageSelectedModel"></span>
+            </div>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="genImageAspect">Aspect Ratio</label>
+          <select id="genImageAspect">
+            <option value="16:9">16:9</option>
+            <option value="9:16">9:16</option>
+            <option value="1:1">1:1</option>
+          </select>
+        </div>
+
+        <!-- Input References Section -->
+        <div class="input-section">
+          <h3>📎 Input References</h3>
+          <p class="input-section-desc">Add existing project assets as inputs. Reference them in your prompt as @input1, @input2, etc.</p>
+          <div class="input-controls">
+            <select id="genImageInputAsset" placeholder="Select an asset"></select>
+            <button class="btn btn-primary btn-sm" onclick="app.addInputRef('image')">Add Input</button>
+          </div>
+          <div id="genImageInputChips" class="input-chips"></div>
+          <input type="hidden" id="genImageInputsJson" value="{}">
+        </div>
+
+        <!-- Image Reference Upload Section -->
+        <div class="upload-section">
+          <h3>📤 Upload Reference Image</h3>
+          <div class="form-row">
+            <input type="file" id="genImageFileUpload" accept="image/*">
+            <button class="btn btn-primary btn-sm" onclick="app.addUpload('image', 'genImageFileUpload', 'image')">Add Upload</button>
+          </div>
+          <div id="genImageUploadChips" class="input-chips"></div>
+          <input type="hidden" id="genImageUploadsJson" value="{}">
+        </div>
+
+        <button class="btn btn-primary btn-large" onclick="app.generateImage()">Generate Image</button>
+        <div id="genImageResult" class="result-box"></div>
+      </div>
+
+      <!-- Audio Form -->
+      <div id="form-audio" class="gen-form hidden">
+        <div class="form-row">
+          <label for="genAudioProject">Project</label>
+          <select id="genAudioProject" onchange="app.onProjectChange('audio')"></select>
+        </div>
+        <div class="form-row">
+          <label for="genAudioMode">Mode</label>
+          <select id="genAudioMode">
+            <option value="tts">Text-to-Speech</option>
+            <option value="speech">Speech</option>
+            <option value="sfx">Sound Effects</option>
+          </select>
+        </div>
+        <div class="form-row">
+          <label for="genAudioPrompt">Prompt / Text</label>
+          <textarea id="genAudioPrompt" rows="4" placeholder="Text to speak, or description of speech/SFX. Use @input1 to reference audio."></textarea>
+          <div class="input-hint" id="audioInputHint">Tip: Reference inputs as @input1, @input2 in your prompt.</div>
+        </div>
+        <div class="form-row">
+          <label for="genAudioModel">Model (audio/speech only)</label>
+          <div class="model-search-wrapper">
+            <input type="text" id="genAudioModelSearch" placeholder="Search models..." class="model-search-input">
+            <select id="genAudioModel"><option value="">Select model</option></select>
+          </div>
+          <div id="genAudioModelHint" class="model-hint">No audio/speech models available on OpenRouter right now. OpenRouter's catalog changes frequently — check back later or use the Discover Models page to see what's live.</div>
+          <div class="model-info" id="genAudioModelInfo" style="display:none;">
+            <div class="model-info-row">
+              <span class="model-info-label">Model source:</span>
+              <span class="model-info-value" id="genAudioModelSource"></span>
+            </div>
+            <div class="model-info-row">
+              <span class="model-info-label">Selected model:</span>
+              <span class="model-info-value" id="genAudioSelectedModel"></span>
+            </div>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="genAudioDuration">Duration (seconds)</label>
+          <input type="number" id="genAudioDuration" value="30" min="1" max="300">
+        </div>
+        <div class="form-row">
+          <label for="genAudioVoice">Voice (for TTS)</label>
+          <input type="text" id="genAudioVoice" placeholder="e.g. default, alloy, echo">
+        </div>
+
+        <!-- Input References Section -->
+        <div class="input-section">
+          <h3>📎 Input References</h3>
+          <p class="input-section-desc">Add existing project assets as inputs. Reference them in your prompt as @input1, @input2, etc.</p>
+          <div class="input-controls">
+            <select id="genAudioInputAsset" placeholder="Select an asset"></select>
+            <button class="btn btn-primary btn-sm" onclick="app.addInputRef('audio')">Add Input</button>
+          </div>
+          <div id="genAudioInputChips" class="input-chips"></div>
+          <input type="hidden" id="genAudioInputsJson" value="{}">
+        </div>
+
+        <div class="upload-section">
+          <h3>📤 Upload Reference File</h3>
+          <div class="form-row">
+            <label for="genAudioFileUpload">Upload Audio</label>
+            <input type="file" id="genAudioFileUpload" accept="audio/*">
+          </div>
+        </div>
+
+        <button class="btn btn-primary btn-large" onclick="app.generateAudio()">Generate Audio</button>
+        <div id="genAudioResult" class="result-box"></div>
+      </div>
+    </section>
+
+    <!-- Projects -->
+    <section id="section-projects" class="section">
+      <h1>Projects</h1>
+      <div class="form-row" style="margin-bottom: 1rem;">
+        <label for="newProjectName">Project Name</label>
+        <input type="text" id="newProjectName" placeholder="New project name">
+        <label for="newProjectBudget">Budget ($)</label>
+        <input type="number" id="newProjectBudget" placeholder="Budget ($)" value="50" step="0.01">
+        <button class="btn btn-primary" onclick="app.createProject()">Create Project</button>
+      </div>
+
+      <!-- Project List -->
+      <div id="projectsList" class="projects-list">Loading...</div>
+
+      <!-- Project Detail View (shown when clicking a project) -->
+      <div id="projectDetail" class="project-detail hidden">
+        <div class="project-detail-header">
+          <button class="btn btn-outline btn-sm" onclick="app.hideProjectDetail()">← Back to Projects</button>
+          <h2 id="detailProjectName"></h2>
+        </div>
+        <div class="project-detail-body">
+          <div class="detail-stats-grid">
+            <div class="stat-card">
+              <div class="stat-value" id="detailAssetCount">-</div>
+              <div class="stat-label">Assets</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value" id="detailSpent">$0.00</div>
+              <div class="stat-label">Spent</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value" id="detailBudget">$0.00</div>
+              <div class="stat-label">Budget</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-value" id="detailRemaining">$0.00</div>
+              <div class="stat-label">Remaining</div>
+            </div>
+          </div>
+
+          <div class="detail-section">
+            <h3>Assets</h3>
+            <div id="detailAssetsList" class="asset-list">
+              <div class="loading">Loading assets...</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Costs -->
+    <section id="section-costs" class="section">
+      <h1>Cost Tracking</h1>
+      <div class="form-row" style="margin-bottom: 1rem;">
+        <label for="costProject">Project</label>
+        <select id="costProject"></select>
+        <button class="btn btn-outline" onclick="app.loadCosts()">Load</button>
+      </div>
+      <div id="costSummary" class="cost-summary">
+        <div class="cost-item"><span>Total Budget:</span> <span id="costBudget">$0.00</span></div>
+        <div class="cost-item"><span>Total Spent:</span> <span id="costSpent">$0.00</span></div>
+        <div class="cost-item"><span>Remaining:</span> <span id="costRemaining">$0.00</span></div>
+        <div class="cost-item"><span>Generations:</span> <span id="costCount">0</span></div>
+      </div>
+      <div id="costEntries" class="cost-entries"></div>
+      <div class="form-row" style="margin-top: 1rem;">
+        <button class="btn btn-outline" onclick="app.exportCosts()">Export CSV</button>
+      </div>
+    </section>
+
+    <!-- Settings -->
+    <section id="section-settings" class="section">
+      <h1>Settings</h1>
+
+      <div class="settings-card">
+        <h2>API Provider</h2>
+        <div class="form-row">
+          <label for="settingsProvider">Provider</label>
+          <select id="settingsProvider" disabled>
+            <option value="openrouter" selected>OpenRouter</option>
+            <option value="other" disabled>Other (Coming Soon)</option>
+          </select>
+          <p class="settings-hint">Currently using OpenRouter. Additional providers will be supported in future versions.</p>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <h2>API Key</h2>
+        <div class="form-row">
+          <label for="settingsApiKey">API Key</label>
+          <input type="password" id="settingsApiKey" placeholder="Enter your OpenRouter API key" autocomplete="off">
+          <button class="btn btn-primary" onclick="app.saveApiKey()">Save Key</button>
+          <div id="settingsApiKeyStatus" class="settings-hint"></div>
+        </div>
+      </div>
+
+      <div class="settings-card">
+        <h2>Default Models</h2>
+        <p class="settings-hint">Set default models for each generation type. These are used as defaults when no model is specified at the project or generation level.</p>
+        <div class="form-row">
+          <label for="settingsDefaultVideo">Default Video Model</label>
+          <div class="model-search-wrapper">
+            <input type="text" id="settingsDefaultVideoSearch" placeholder="Search video models..." class="model-search-input">
+            <select id="settingsDefaultVideo"><option value="">Select model</option></select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="settingsDefaultImage">Default Image Model</label>
+          <div class="model-search-wrapper">
+            <input type="text" id="settingsDefaultImageSearch" placeholder="Search image models..." class="model-search-input">
+            <select id="settingsDefaultImage"><option value="">Select model</option></select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="settingsDefaultAudio">Default Audio Model</label>
+          <div class="model-search-wrapper">
+            <input type="text" id="settingsDefaultAudioSearch" placeholder="Search audio models..." class="model-search-input">
+            <select id="settingsDefaultAudio"><option value="">Select model</option></select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="settingsDefaultSpeech">Default Speech Model</label>
+          <div class="model-search-wrapper">
+            <input type="text" id="settingsDefaultSpeechSearch" placeholder="Search speech models..." class="model-search-input">
+            <select id="settingsDefaultSpeech"><option value="">Select model</option></select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="settingsDefaultText">Default Text Model</label>
+          <div class="model-search-wrapper">
+            <input type="text" id="settingsDefaultTextSearch" placeholder="Search text models..." class="model-search-input">
+            <select id="settingsDefaultText"><option value="">Select model</option></select>
+          </div>
+        </div>
+        <button class="btn btn-primary" onclick="app.saveDefaultModels()">Save Default Models</button>
+        <div id="settingsDefaultModelsStatus" class="settings-hint"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Persistent Chatbox -->
+  <div id="chat-container">
+    <div class="resize-handle"></div>
+    <div class="chatbox">
+      <div class="chat-header">
+        <div class="chat-title">💬 Chat</div>
+        <div class="chat-mode">
+          <select id="chat-mode" style="font-size:0.8rem; padding:2px 6px; border-radius:4px; background:#2a2a3c; color:#e2e8f0; border:1px solid #374151;">
+            <option value="generalist">Generalist</option>
+            <option value="prompt_generator">Prompt Generator</option>
+          </select>
+        </div>
+        <div class="chat-status" id="chat-status">●</div>
+      </div>
+      <div class="chat-messages" id="chat-messages">
+        <div class="message ai">
+          <div class="message-bubble">Hi! I'm your AI assistant. I can help with prompts, creative ideas, technical questions, or anything else you need. How can I help?</div>
+        </div>
+      </div>
+      <div class="chat-input-area">
+        <input type="text" id="chat-input" placeholder="Type your message here..." autocomplete="off">
+        <button id="chat-send" class="btn btn-primary btn-sm">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

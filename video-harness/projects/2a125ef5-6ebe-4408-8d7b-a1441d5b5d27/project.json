@@ -1,0 +1,11 @@
+{
+  "id": "2a125ef5-6ebe-4408-8d7b-a1441d5b5d27",
+  "name": "NewTest02",
+  "budget": 13,
+  "createdAt": "2026-12-12T07:52:29.719Z",
+  "updatedAt": "2026-12-14T08:59:59.338Z",
+  "defaultVideoModel": "",
+  "defaultImageModel": "",
+  "defaultAudioModel": "",
+  "defaultSpeechModel": ""
+}

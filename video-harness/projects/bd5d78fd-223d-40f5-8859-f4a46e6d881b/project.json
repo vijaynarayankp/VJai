@@ -1,0 +1,11 @@
+{
+  "id": "bd5d78fd-223d-40f5-8859-f4a46e6d881b",
+  "name": "test1",
+  "budget": 10.88,
+  "createdAt": "2026-12-10T07:04:37.879Z",
+  "updatedAt": "2026-12-14T09:40:39.645Z",
+  "defaultVideoModel": "",
+  "defaultImageModel": "microsoft/mai-image-2.7",
+  "defaultAudioModel": "",
+  "defaultSpeechModel": ""
+}

@@ -1,0 +1,11 @@
+{
+  "id": "70231c99-e742-4e4f-8e14-3cddb68406a9",
+  "name": "test03",
+  "budget": 11,
+  "createdAt": "2026-12-14T07:56:30.969Z",
+  "updatedAt": "2026-12-14T09:02:02.996Z",
+  "defaultVideoModel": "",
+  "defaultImageModel": "",
+  "defaultAudioModel": "openai/gpt-audio",
+  "defaultSpeechModel": ""
+}
