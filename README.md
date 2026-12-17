@@ -155,11 +155,11 @@ video-harness/
 
 ## Available Scripts
 
-| Script | Description |
-| --- | --- |
-| `npm start` | Run the programmatic entry point (`src/index.js`) |
-| `npm run web` | Start the web server (`src/web/server.js`) |
-| `npm run cli` | Run the CLI (`src/cli.js`) |
+| Script        | Description                                       |
+| ------------- | ------------------------------------------------- |
+| `npm start`   | Run the programmatic entry point (`src/index.js`) |
+| `npm run web` | Start the web server (`src/web/server.js`)        |
+| `npm run cli` | Run the CLI (`src/cli.js`)                        |
 
 ## Cost and Budget Controls
 
