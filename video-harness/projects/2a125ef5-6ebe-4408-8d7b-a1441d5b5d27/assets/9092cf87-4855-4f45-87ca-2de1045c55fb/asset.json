@@ -614004,16 +614004,11 @@
   "fileName": "output.png",
   "comments": [
     {
-      "id": "565b2025-4ceb-43cd-bd20-14298fa7c3f4",
-      "text": "This is a comment",
-      "createdAt": "2026-12-12T11:00:58.926Z"
-    },
-    {
       "id": "dfe8384e-baaa-49de-a706-5868332a9119",
       "text": "second comment",
       "createdAt": "2026-12-12T11:07:38.234Z"
     }
   ],
-  "updatedAt": "2026-12-12T11:09:34.011Z",
+  "updatedAt": "2026-12-16T13:49:45.163Z",
   "displayName": "testing01"
 }

@@ -601,6 +601,50 @@
       "metadata": {
         "prompt": "happy chimpanzee in a workman dungree, sitting on a rock near a lake in the forest in the morning light\nmid-shot, cinematic, realistic."
       }
+    },
+    {
+      "id": "88f4ff81-b4e2-4313-948c-a091743a2aa8",
+      "timestamp": "2026-12-16T13:44:00.776Z",
+      "projectId": "2a125ef5-6ebe-4408-8d7b-a1441d5b5d27",
+      "modelId": "bytedance/seedance-2.0-mini",
+      "category": "video",
+      "type": "projection",
+      "estimatedUsd": null,
+      "actualUsd": null,
+      "assetId": null,
+      "metadata": {
+        "prompt": "animate the provided image. retain the character and the background as it it. Add a butterfly fluttering around the chimpanzee's head. The chimpanzee tries playfully to touch it. The butterfly then gracefully settles on the chimpanzees nose.",
+        "durationSeconds": 7
+      }
+    },
+    {
+      "id": "3c958fa6-3ad3-44b6-9e8b-6bc2bea131f0",
+      "timestamp": "2026-12-16T13:45:40.549Z",
+      "projectId": "2a125ef5-6ebe-4408-8d7b-a1441d5b5d27",
+      "modelId": "bytedance/seedance-2.0-mini",
+      "category": "video",
+      "type": "actual",
+      "estimatedUsd": null,
+      "actualUsd": null,
+      "assetId": "dcc7886a-07aa-4cb3-86d8-5ed1e72a4c49",
+      "metadata": {
+        "prompt": "animate the provided image. retain the character and the background as it it. Add a butterfly fluttering around the chimpanzee's head. The chimpanzee tries playfully to touch it. The butterfly then gracefully settles on the chimpanzees nose."
+      }
+    },
+    {
+      "id": "0cc70328-c4fd-4fae-90ae-77ec07afc158",
+      "timestamp": "2026-12-16T14:16:42.820Z",
+      "projectId": "2a125ef5-6ebe-4408-8d7b-a1441d5b5d27",
+      "modelId": "bytedance/seedance-2.0-mini",
+      "category": "video",
+      "type": "projection",
+      "estimatedUsd": null,
+      "actualUsd": null,
+      "assetId": null,
+      "metadata": {
+        "prompt": "Shift the chimpanzee in the reference image to sit near a swimmiing pool in a tropical resort, sipping a mojito from a tall glass, as a butterfly hovers around him.",
+        "durationSeconds": 10
+      }
     }
   ],
   "totals": {
@@ -610,9 +654,9 @@
       "count": 16
     },
     "2a125ef5-6ebe-4408-8d7b-a1441d5b5d27": {
-      "projected": 0,
+      "projected": null,
       "actual": 0,
-      "count": 4
+      "count": 5
     }
   }
 }

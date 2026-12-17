@@ -360,11 +360,28 @@
 
     <!-- Costs -->
     <section id="section-costs" class="section">
-      <h1>Cost Tracking</h1>
+      <h1>Costs & Tracking</h1>
+
+      <div class="cost-global-summary">
+        <h2>Global Spending (All Projects)</h2>
+        <div class="cost-summary">
+          <div class="cost-item"><span>Total Spent:</span> <span id="globalCostSpent">$0.00</span></div>
+          <div class="cost-item"><span>Total Estimated:</span> <span id="globalCostProjected">$0.00</span></div>
+          <div class="cost-item"><span>Total Generations:</span> <span id="globalCostCount">0</span></div>
+          <div class="cost-item"><span>Total Projects:</span> <span id="globalCostProjectCount">0</span></div>
+        </div>
+      </div>
+
+      <div class="cost-project-breakdown">
+        <h2>Per-Project Breakdown</h2>
+        <div id="globalProjectBreakdown" class="project-breakdown"></div>
+      </div>
+
       <div class="form-row" style="margin-bottom: 1rem;">
-        <label for="costProject">Project</label>
+        <label for="costProject">Project Detail</label>
         <select id="costProject"></select>
         <button class="btn btn-outline" onclick="app.loadCosts()">Load</button>
+        <button class="btn btn-primary" onclick="app.exportCosts()">Export CSV</button>
       </div>
       <div id="costSummary" class="cost-summary">
         <div class="cost-item"><span>Total Budget:</span> <span id="costBudget">$0.00</span></div>
@@ -373,9 +390,6 @@
         <div class="cost-item"><span>Generations:</span> <span id="costCount">0</span></div>
       </div>
       <div id="costEntries" class="cost-entries"></div>
-      <div class="form-row" style="margin-top: 1rem;">
-        <button class="btn btn-outline" onclick="app.exportCosts()">Export CSV</button>
-      </div>
     </section>
 
     <!-- Settings -->
@@ -457,6 +471,7 @@
         <div class="chat-mode">
           <select id="chat-mode" style="font-size:0.8rem; padding:2px 6px; border-radius:4px; background:#2a2a3c; color:#e2e8f0; border:1px solid #374151;">
             <option value="generalist">Generalist</option>
+            <option value="gen_wiz">Gen-Wiz 🧙‍♂️ (Generation Wizard)</option>
             <option value="prompt_generator">Prompt Generator</option>
           </select>
         </div>
@@ -468,8 +483,11 @@
         </div>
       </div>
       <div class="chat-input-area">
-        <input type="text" id="chat-input" placeholder="Type your message here..." autocomplete="off">
-        <button id="chat-send" class="btn btn-primary btn-sm">Send</button>
+        <textarea id="chat-input" placeholder="Type your message here..." autocomplete="off"></textarea>
+        <div class="chat-button-row">
+          <button id="chat-new-chat" class="chat-btn" onclick="app.newChat()">New Chat</button>
+          <button id="chat-send" class="chat-btn">Send</button>
+        </div>
       </div>
     </div>
   </div>

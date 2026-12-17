@@ -33,6 +33,7 @@ export class AudioGenerationJob {
 
   async run() {
     const job = this.jobId;
+    let actualUsd = null;
 
     try {
       // 1. Cost projection
@@ -80,6 +81,12 @@ export class AudioGenerationJob {
         ...(this.voice ? { voice: this.voice } : {}),
       });
 
+      // Capture actual cost from OpenRouter response if available
+      const actualCost = response.usage?.cost || response.usage?.total_cost || null;
+      if (actualCost !== null) {
+        actualUsd = parseFloat(actualCost);
+      }
+
       jobQueue.update(job, { progress: 60 });
 
       const result = openrouter.extractResult(response, audioCategory);
@@ -87,9 +94,12 @@ export class AudioGenerationJob {
       // If it's an async job, poll for result
       if (result.jobId && !result.url && !result.b64Json) {
         jobQueue.update(job, { status: 'running', progress: 70 });
-        const resultUrl = await openrouter.pollJob(result.jobId);
-        if (resultUrl) {
-          result.url = resultUrl;
+        const pollResult = await openrouter.pollJob(result.jobId, result.pollingUrl);
+        if (pollResult.url) {
+          result.url = pollResult.url;
+        }
+        if (pollResult.usageCost !== null && pollResult.usageCost !== undefined) {
+          actualUsd = pollResult.usageCost;
         }
       }
 
@@ -132,7 +142,7 @@ export class AudioGenerationJob {
         category: this.mode === 'speech' ? 'speech' : 'audio',
         type: 'actual',
         estimatedUsd: projection.estimatedUsd,
-        actualUsd: projection.estimatedUsd,
+        actualUsd: actualUsd ?? projection.estimatedUsd,
         assetId: asset.id,
         metadata: { mode: this.mode, prompt: this.prompt },
       });

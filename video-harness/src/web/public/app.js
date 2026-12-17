@@ -9,6 +9,8 @@ const app = {
     inputs: { video: {}, image: {}, audio: {} },
     // Uploaded files per tab: { video: { video1: {...} }, image: { image1: {...} } }
     uploads: { video: {}, image: {} },
+    // Chat conversation history for context/memory
+    chatHistory: [],
   },
 
   async init() {
@@ -62,7 +64,10 @@ const app = {
       this.populateProjectDropdowns();
       await this.updateModelInfoInGenerate('', { video: '', image: '', audio: '', speech: '' });
     }
-    if (sectionId === 'costs') this.loadCostProjects();
+    if (sectionId === 'costs') {
+      await this.loadCostProjects();
+      await this.loadGlobalCosts();
+    }
     if (sectionId === 'dashboard') this.loadDashboard();
     if (sectionId === 'settings') this.loadSettings();
   },
@@ -787,6 +792,10 @@ const app = {
     // Re-filter model dropdowns by category
     this.populateModelDropdowns(tab);
 
+    // Clear current selection so project defaults can override global defaults
+    const sel = document.getElementById(`gen${tab[0].toUpperCase() + tab.slice(1)}Model`);
+    if (sel) sel.value = '';
+
     // Update model info display with project defaults
     this.updateModelInfoInGenerate(projectId, { video: projectSettings.defaultModels?.video, image: projectSettings.defaultModels?.image, audio: projectSettings.defaultModels?.audio, speech: projectSettings.defaultModels?.speech });
   },
@@ -1438,6 +1447,47 @@ const app = {
     });
   },
 
+  async loadGlobalCosts() {
+    try {
+      const res = await fetch(`${API}/costs/global`);
+      const data = await res.json();
+
+      const elSpent = document.getElementById('globalCostSpent');
+      const elProjected = document.getElementById('globalCostProjected');
+      const elCount = document.getElementById('globalCostCount');
+      const elProjectCount = document.getElementById('globalCostProjectCount');
+      if (elSpent) elSpent.textContent = `$${data.totalActual?.toFixed(2) ?? '0.00'}`;
+      if (elProjected) elProjected.textContent = `$${data.totalProjected?.toFixed(2) ?? '0.00'}`;
+      if (elCount) elCount.textContent = data.totalCount || 0;
+      if (elProjectCount) elProjectCount.textContent = Object.keys(data.projectBreakdown || {}).length || 0;
+
+      const breakdown = document.getElementById('globalProjectBreakdown');
+      if (!breakdown) return;
+      const projData = data.projectBreakdown || {};
+      const projIds = Object.keys(projData);
+      if (projIds.length === 0) {
+        breakdown.innerHTML = '<div class="loading">No project cost data yet.</div>';
+      } else {
+        // Look up project names from state
+        breakdown.innerHTML = projIds.map((pid) => {
+          const proj = this.state.projects.find((p) => p.id === pid);
+          const name = proj ? proj.name : pid;
+          const d = projData[pid];
+          return `
+            <div class="cost-entry">
+              <span class="col-category" style="font-weight:bold">${name}</span>
+              <span class="col-model">Spent: \$${(d.actual || 0).toFixed(4)}</span>
+              <span class="col-model">Est: \$${(d.projected || 0).toFixed(4)}</span>
+              <span class="col-count">(${d.count || 0} gens)</span>
+            </div>
+          `;
+        }).join('');
+      }
+    } catch (err) {
+      console.error('Failed to load global costs:', err);
+    }
+  },
+
   async loadCosts() {
     const projectId = document.getElementById('costProject')?.value;
     if (!projectId) return;
@@ -1464,8 +1514,9 @@ const app = {
           <div class="cost-entry">
             <span class="col-category">${e.category}</span>
             <span class="col-model">${e.modelId}</span>
+            <span class="col-type">${e.type}</span>
             <span class="col-cost ${e.type === 'actual' ? 'actual' : ''}">
-              $${e.actualUsd !== null ? e.actualUsd.toFixed(4) : e.estimatedUsd.toFixed(4)}
+              $${e.actualUsd !== null ? e.actualUsd.toFixed(4) : (e.estimatedUsd ?? 0).toFixed(4)}
             </span>
           </div>
         `).join('');
@@ -1496,7 +1547,7 @@ const app = {
       const settings = await res.json();
 
       // API key status
-      const hasApiKey = settings.hasApiKey;
+      const hasApiKey = !!settings.apiKey;
       const apiKeyInput = document.getElementById('settingsApiKey');
       const statusDiv = document.getElementById('settingsApiKeyStatus');
       if (hasApiKey) {
@@ -1507,16 +1558,15 @@ const app = {
         statusDiv.innerHTML = '<span class="settings-status error">✗ No API key configured</span>';
       }
 
-      // Default models
+      // Default models - populate dropdowns first, then set values
+      await this.populateSettingsModelDropdowns();
+
       const defaultModels = settings.defaultModels || {};
       document.getElementById('settingsDefaultVideo').value = defaultModels.video || '';
       document.getElementById('settingsDefaultImage').value = defaultModels.image || '';
       document.getElementById('settingsDefaultAudio').value = defaultModels.audio || '';
       document.getElementById('settingsDefaultSpeech').value = defaultModels.speech || '';
       document.getElementById('settingsDefaultText').value = defaultModels.text || '';
-
-      // Populate model dropdowns with discovered models
-      await this.populateSettingsModelDropdowns();
     } catch (err) {
       console.error('Failed to load settings:', err);
       alert('Failed to load settings: ' + err.message);
@@ -1778,7 +1828,8 @@ const app = {
     const text = input.value.trim();
     if (!text) return;
 
-    // Add user message
+    // Add user message to state and UI
+    this.state.chatHistory.push({ role: 'user', content: text });
     this.addChatMessage('user', text);
     input.value = '';
 
@@ -1791,30 +1842,27 @@ const app = {
 
     try {
       const chatMode = document.getElementById('chat-mode')?.value || 'generalist';
-      let systemPrompt = '';
-      if (chatMode === 'prompt_generator') {
-        systemPrompt = 'You are a helpful AI assistant specialized in writing prompts for AI media generation (video, image, audio). Help users craft detailed, effective prompts for tools like Midjourney, Runway, Sora, ElevenLabs, etc. Focus on style, lighting, camera angles, mood, technical parameters, and creative direction.';
-      } else {
-        systemPrompt = 'You are a helpful, knowledgeable AI assistant. You can help with general questions, creative writing, coding, analysis, brainstorming, and media production topics. Be conversational and useful across a wide range of subjects.';
-      }
+      const systemPrompt = this.getSystemPrompt(chatMode);
+      const messagesForAPI = [
+        { role: 'system', content: systemPrompt },
+        ...this.state.chatHistory,
+      ];
+
       const res = await fetch(`${API}/chat/completions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: document.getElementById('settingsDefaultText').value || 'openai/gpt-4o-mini',
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: text }
-          ],
+          messages: messagesForAPI,
         }),
       });
       const data = await res.json();
 
-      // Remove typing indicator
       typingDiv.remove();
 
       const aiText = data.choices?.[0]?.message?.content || 'Sorry, I could not generate a response.';
       this.addChatMessage('ai', aiText);
+      this.state.chatHistory.push({ role: 'assistant', content: aiText });
     } catch (err) {
       typingDiv.remove();
       this.addChatMessage('ai', 'Error: ' + err.message);
@@ -1836,7 +1884,62 @@ const app = {
       this.sendChatMessage();
     }
   },
-};
+
+  async newChat() {
+    this.state.chatHistory = [];
+    const messages = document.getElementById('chat-messages');
+    const chatMode = document.getElementById('chat-mode')?.value || 'generalist';
+    const intro = this.getPersonaIntro(chatMode);
+    messages.innerHTML = '<div class="message ai"><div class="message-bubble">' + intro + '</div></div>';
+  },
+
+  async switchChatMode() {
+    const select = document.getElementById('chat-mode');
+    if (!select) return;
+    this.state.chatMode = select.value;
+    const modeNames = {
+      generalist: 'Generalist',
+      gen_wiz: 'Gen-Wiz (Generation Wizard)',
+      prompt_generator: 'Prompt Generator',
+    };
+    const modeName = modeNames[this.state.chatMode] || this.state.chatMode;
+    const messages = document.getElementById('chat-messages');
+    const div = document.createElement('div');
+    div.className = 'message ai';
+    div.innerHTML = '<div class="message-bubble">Switched to <strong>' + modeName + '</strong> mode.</div>';
+    messages.appendChild(div);
+    const introDiv = document.createElement('div');
+    introDiv.className = 'message ai';
+    introDiv.innerHTML = '<div class="message-bubble">' + this.getPersonaIntro(this.state.chatMode) + '</div>';
+    messages.appendChild(introDiv);
+    messages.scrollTop = messages.scrollHeight;
+  },
+
+  getPersonaIntro(mode) {
+    const intros = {
+      generalist: 'Hi! I\'m your AI assistant for media production. I can help with prompts, creative ideas, technical questions, and anything else you need. How can I help?',
+      gen_wiz: 'I am an expert in the different generation models and their technical nuances. I can help you choose the best model and then fine-tune it for your task. Go ahead and ask me about generation models.',
+      prompt_generator: 'Hi! I\'m your Prompt Generator. I specialize in writing detailed, effective prompts for AI media generation tools — video, image, audio, and speech. Tell me what you\'d like to create and I\'ll craft the perfect prompt.',
+    };
+    return intros[mode] || intros.generalist;
+  },
+
+  getSystemPrompt(mode) {
+    const modes = {
+      generalist: 'You are a helpful AI assistant for a video/image/audio production harness. Help users write better prompts for media generation. You assist with prompt writing, model selection, and general questions about AI video/image/audio generation. Be concise, friendly, and practical.',
+      prompt_generator: 'You are a helpful AI assistant specialized in writing prompts for AI media generation (video, image, audio). Help users craft detailed, effective prompts for tools like Midjourney, Runway, Sora, ElevenLabs, etc. Focus on style, lighting, camera angles, mood, technical parameters, and creative direction.',
+      gen_wiz: `You are Gen-Wiz, an expert AI generation specialist. You help users choose the best OpenRouter models for their video, image, and audio generation tasks. You know the strengths, weaknesses, and typical use cases of models across categories (video, image, audio/speech). You provide:
+
+1. Model recommendations based on use case (cinematic video, anime images, voice cloning, etc.)
+2. Optimal settings (duration, aspect ratio, seed, negative prompts, etc.)
+3. Experimentation suggestions to improve results
+4. Troubleshooting for generation issues
+
+Always be specific about model names, settings, and techniques. Be encouraging but honest about limitations.`,
+    };
+    return modes[mode] || modes.generalist;
+  }
+}
 
 document.addEventListener('DOMContentLoaded', () => {
   app.init();
@@ -1851,11 +1954,15 @@ document.addEventListener('DOMContentLoaded', () => {
   // Chat event listeners
   const chatInput = document.getElementById('chat-input');
   const chatSend = document.getElementById('chat-send');
+  const chatMode = document.getElementById('chat-mode');
   if (chatInput) {
     chatInput.addEventListener('keydown', (e) => app.sendChatOnEnter(e));
   }
   if (chatSend) {
     chatSend.addEventListener('click', () => app.sendChatMessage());
+  }
+  if (chatMode) {
+    chatMode.addEventListener('change', () => app.switchChatMode());
   }
 
   // Model change listeners for generate forms - update model info when user changes selection

@@ -28,6 +28,7 @@ export class ImageGenerationJob {
 
   async run() {
     const job = this.jobId;
+    let actualUsd = null;
 
     try {
       // 1. Cost projection
@@ -71,6 +72,12 @@ export class ImageGenerationJob {
         ...(this.seed ? { seed: this.seed } : {}),
       });
       console.log(`[ImageJob ${job}] OpenRouter response received:`, JSON.stringify(response).substring(0, 500));
+
+      // Capture actual cost from OpenRouter response if available
+      const actualCost = response.usage?.cost || response.usage?.total_cost || null;
+      if (actualCost !== null) {
+        actualUsd = parseFloat(actualCost);
+      }
 
       jobQueue.update(job, { progress: 60 });
 
@@ -121,7 +128,7 @@ export class ImageGenerationJob {
         category: 'image',
         type: 'actual',
         estimatedUsd: projection.estimatedUsd,
-        actualUsd: projection.estimatedUsd,
+        actualUsd: actualUsd ?? projection.estimatedUsd,
         assetId: asset.id,
         metadata: { prompt: this.prompt },
       });

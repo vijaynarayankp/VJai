@@ -1,4 +1,5 @@
 import fs from 'fs/promises';
+import fsSync from 'fs';
 import path from 'path';
 import { config } from './config.js';
 
@@ -7,14 +8,17 @@ import { config } from './config.js';
  *
  * Layout:
  *   projects/
- *     <project-id>/
- *       project.json        // name, budget, createdAt, updatedAt
+ *     <sanitized-project-name>[-uuid-suffix]/
+ *       project.json        // id (UUID), name, folderName, budget, createdAt, updatedAt
  *       assets/
  *         <asset-id>/
  *           asset.json      // prompt, model, cost, status, file paths
  *           output.mp4 / output.png / output.wav ...
  *       exports/
  *         final.mp4
+ *
+ * projectId (UUID) is the canonical reference used in APIs and internal code.
+ * folderName is the human-readable directory name on disk.
  */
 
 export class Storage {
@@ -28,12 +32,47 @@ export class Storage {
   }
 
   /**
+   * Convert a project name into a filesystem-safe folder name.
+   * Example: "My Cool Film #1!" -> "my-cool-film-1"
+   */
+  sanitizeFolderName(name) {
+    return name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 50) || 'project';
+  }
+
+  /**
+   * Ensure a folder name is unique within projectsDir by appending a counter
+   * if a directory with the same name already exists.
+   */
+  async uniqueFolderName(baseName) {
+    let candidate = baseName;
+    let counter = 1;
+    while (true) {
+      const fullPath = path.join(this.projectsDir, candidate);
+      try {
+        await fs.access(fullPath);
+        candidate = `${baseName}-${counter}`;
+        counter += 1;
+      } catch {
+        return candidate;
+      }
+    }
+  }
+
+  /**
    * Create a new project.
+   * The on-disk folder uses a sanitized version of the project name (with collision
+   * handling), while the canonical projectId remains a UUID for API/internal use.
    */
   async createProject({ name, budget = config.limits.defaultProjectBudget }) {
     await this.init();
     const projectId = crypto.randomUUID();
-    const projectDir = path.join(this.projectsDir, projectId);
+    const safeName = this.sanitizeFolderName(name);
+    const folderName = await this.uniqueFolderName(safeName);
+    const projectDir = path.join(this.projectsDir, folderName);
     const assetsDir = path.join(projectDir, 'assets');
     const exportsDir = path.join(projectDir, 'exports');
 
@@ -43,6 +82,7 @@ export class Storage {
     const project = {
       id: projectId,
       name,
+      folderName,
       budget,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -107,8 +147,44 @@ export class Storage {
 
   /**
    * Get the project directory path.
+   * Resolves projectId (UUID) to the on-disk folder name by scanning
+   * project.json files. Falls back to treating projectId as a folder name
+   * for backward compatibility with existing UUID-named folders.
    */
   projectDir(projectId) {
+    // Backward compatibility: try UUID as folder name directly
+    const directPath = path.join(this.projectsDir, projectId);
+    try {
+      fsSync.accessSync(directPath);
+      return directPath;
+    } catch {
+      // Not a direct folder; scan for folder whose project.json has matching id
+    }
+
+    try {
+      const entries = fsSync.readdirSync(this.projectsDir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          try {
+            const data = JSON.parse(
+              fsSync.readFileSync(
+                path.join(this.projectsDir, entry.name, 'project.json'),
+                'utf-8'
+              )
+            );
+            if (data && data.id === projectId) {
+              return path.join(this.projectsDir, entry.name);
+            }
+          } catch {
+            // skip malformed project dirs
+          }
+        }
+      }
+    } catch {
+      // projectsDir may not exist yet
+    }
+
+    // Fallback (should not normally be reached)
     return path.join(this.projectsDir, projectId);
   }
 
@@ -337,6 +413,124 @@ export class Storage {
     const asset = await this.getAsset(projectId, assetId);
     const comments = (asset.comments || []).filter((c) => c.id !== commentId);
     return this.updateAsset(projectId, assetId, { comments });
+  }
+
+  // ============================================================
+  // Global Settings (API key, default models)
+  // ============================================================
+
+  settingsPath() {
+    return path.join(config.paths.logsDir, 'settings.json');
+  }
+
+  /**
+   * Read .env file for environment defaults.
+   */
+  getEnvDefaults() {
+    try {
+      const envContent = fsSync.readFileSync(path.join(process.cwd(), '.env'), 'utf-8');
+      const lines = envContent.split('\n');
+      const env = {};
+      for (const line of lines) {
+        const match = line.match(/^([A-Z_]+)=(.*)$/);
+        if (match) {
+          env[match[1]] = match[2].trim();
+        }
+      }
+      return {
+        apiKey: env.OPENROUTER_API_KEY || '',
+        defaultModels: {
+          video: env.DEFAULT_VIDEO_MODEL || '',
+          image: env.DEFAULT_IMAGE_MODEL || '',
+          audio: env.DEFAULT_AUDIO_MODEL || '',
+          speech: env.DEFAULT_SPEECH_MODEL || '',
+          text: env.DEFAULT_TEXT_MODEL || '',
+        }
+      };
+    } catch {
+      return { apiKey: '', defaultModels: {} };
+    }
+  }
+
+  /**
+   * Get global settings (API key, default models).
+   * Merges saved settings with .env defaults for any missing values.
+   */
+  async getSettings() {
+    await this.init();
+    try {
+      const data = await fs.readFile(this.settingsPath(), 'utf-8');
+      const settings = JSON.parse(data);
+      const envDefaults = this.getEnvDefaults();
+
+      // Merge .env defaults for any missing values
+      if (!settings.apiKey && envDefaults.apiKey) settings.apiKey = envDefaults.apiKey;
+      if (!settings.defaultModels) settings.defaultModels = {};
+      if (!settings.defaultModels.video && envDefaults.defaultModels.video) settings.defaultModels.video = envDefaults.defaultModels.video;
+      if (!settings.defaultModels.image && envDefaults.defaultModels.image) settings.defaultModels.image = envDefaults.defaultModels.image;
+      if (!settings.defaultModels.audio && envDefaults.defaultModels.audio) settings.defaultModels.audio = envDefaults.defaultModels.audio;
+      if (!settings.defaultModels.speech && envDefaults.defaultModels.speech) settings.defaultModels.speech = envDefaults.defaultModels.speech;
+      if (!settings.defaultModels.text && envDefaults.defaultModels.text) settings.defaultModels.text = envDefaults.defaultModels.text;
+
+      return settings;
+    } catch {
+      return this.getEnvDefaults();
+    }
+  }
+
+  /**
+   * Save the OpenRouter API key.
+   */
+  async saveApiKey(apiKey) {
+    await this.init();
+    const settings = await this.getSettings();
+    settings.apiKey = apiKey;
+    settings.updatedAt = new Date().toISOString();
+    await fs.writeFile(this.settingsPath(), JSON.stringify(settings, null, 2));
+    return { success: true };
+  }
+
+  /**
+   * Save default models per category.
+   */
+  async saveDefaultModels(defaultModels) {
+    await this.init();
+    const settings = await this.getSettings();
+    settings.defaultModels = defaultModels;
+    settings.updatedAt = new Date().toISOString();
+    await fs.writeFile(this.settingsPath(), JSON.stringify(settings, null, 2));
+    return { success: true };
+  }
+
+  // ============================================================
+  // Project Settings
+  // ============================================================
+
+  projectSettingsPath(projectId) {
+    return path.join(this.projectDir(projectId), 'project.settings.json');
+  }
+
+  /**
+   * Get project-level settings (default models per category, budget, etc.).
+   */
+  async getProjectSettings(projectId) {
+    await this.init();
+    try {
+      const data = await fs.readFile(this.projectSettingsPath(projectId), 'utf-8');
+      return JSON.parse(data);
+    } catch {
+      return {};
+    }
+  }
+
+  /**
+   * Save project-level settings.
+   */
+  async saveProjectSettings(projectId, settings) {
+    await this.init();
+    settings.updatedAt = new Date().toISOString();
+    await fs.writeFile(this.projectSettingsPath(projectId), JSON.stringify(settings, null, 2));
+    return { success: true };
   }
 }
 

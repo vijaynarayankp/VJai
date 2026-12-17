@@ -8,20 +8,28 @@ import { openrouter } from './openrouter.js';
  * All costs are stored in a JSON ledger under the logs directory.
  */
 
-const LEDGER_FILE = path.join(config.paths.logsDir, 'cost-ledger.json');
+const logsDir = config.paths?.logsDir || './logs';
+const LEDGER_FILE = path.join(logsDir, 'cost-ledger.json');
+console.log('[cost.js] LEDGER_FILE:', LEDGER_FILE, 'logsDir:', logsDir);
 
 async function ensureLedger() {
   try {
     await fs.access(LEDGER_FILE);
   } catch {
+    console.log('[cost.js] Creating new ledger at:', LEDGER_FILE);
     await fs.writeFile(LEDGER_FILE, JSON.stringify({ entries: [], totals: {} }, null, 2));
   }
 }
 
 async function readLedger() {
+  console.log('[cost.js] Reading ledger from:', LEDGER_FILE);
   await ensureLedger();
   const data = await fs.readFile(LEDGER_FILE, 'utf-8');
-  return JSON.parse(data);
+  try {
+    return JSON.parse(data);
+  } catch {
+    return { entries: [], totals: {} };
+  }
 }
 
 async function writeLedger(ledger) {
@@ -93,7 +101,10 @@ export class CostTracker {
    * Get total spend for a project.
    */
   async getProjectSpend(projectId) {
+    console.log('[CostTracker.getProjectSpend] projectId:', projectId);
+    console.log('[CostTracker.getProjectSpend] LEDGER_FILE:', LEDGER_FILE);
     await this.init();
+    console.log('[CostTracker.getProjectSpend] ledger:', this.ledger ? 'loaded' : 'null');
     return this.ledger.totals[projectId] || { projected: 0, actual: 0, count: 0 };
   }
 
@@ -111,6 +122,44 @@ export class CostTracker {
   async isWithinBudget(projectId, budget) {
     const spend = await this.getProjectSpend(projectId);
     return spend.actual <= budget;
+  }
+
+  /**
+   * Get global spend across all projects.
+   */
+  async getGlobalSpend() {
+    console.log('[costTracker.getGlobalSpend] Starting...');
+    console.log('[costTracker.getGlobalSpend] this.ledger:', this.ledger ? 'loaded' : 'null');
+    await this.init();
+    console.log('[costTracker.getGlobalSpend] After init, ledger:', this.ledger ? 'loaded' : 'null');
+    const allEntries = this.ledger.entries || [];
+    console.log('[costTracker.getGlobalSpend] entries count:', allEntries.length);
+    const actualEntries = allEntries.filter((e) => e.type === 'actual');
+    const projectedEntries = allEntries.filter((e) => e.type === 'projection');
+
+    const totalActual = actualEntries.reduce((sum, e) => sum + (e.actualUsd || 0), 0);
+    const totalProjected = projectedEntries.reduce((sum, e) => sum + (e.estimatedUsd || 0), 0);
+
+    // Per-project breakdown
+    const projectBreakdown = {};
+    for (const e of allEntries) {
+      if (!projectBreakdown[e.projectId]) {
+        projectBreakdown[e.projectId] = { projected: 0, actual: 0, count: 0 };
+      }
+      if (e.type === 'projection') {
+        projectBreakdown[e.projectId].projected += e.estimatedUsd || 0;
+      } else {
+        projectBreakdown[e.projectId].actual += e.actualUsd || 0;
+        projectBreakdown[e.projectId].count += 1;
+      }
+    }
+
+    return {
+      totalActual: Math.round(totalActual * 100) / 100,
+      totalProjected: Math.round(totalProjected * 100) / 100,
+      totalCount: allEntries.length,
+      projectBreakdown,
+    };
   }
 
   /**

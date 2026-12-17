@@ -2,21 +2,88 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
+import fsPromises from 'fs/promises';
 import multer from 'multer';
 import { config, storage, costTracker, openrouter, jobQueue } from '../index.js';
 import { VideoGenerationJob } from '../jobs/video.js';
 import { ImageGenerationJob } from '../jobs/image.js';
 import { AudioGenerationJob } from '../jobs/audio.js';
 
+console.log('[server.js] config.paths:', JSON.stringify(config.paths));
+console.log('[server.js] costTracker.getGlobalSpend type:', typeof costTracker.getGlobalSpend);
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(__dirname, 'public');
 
 const app = express();
 app.use(express.json());
+
+// ============================================================
+// Global Costs endpoint (aggregated across all projects)
+// ============================================================
+// ============================================================
+app.get('/api/costs/global', async (req, res) => {
+  console.log('[Global Costs] REQUEST received');
+  try {
+    const logsDir = config.paths?.logsDir || './logs';
+    const ledgerFile = path.join(logsDir, 'cost-ledger.json');
+    console.log('[Global Costs] ledgerFile:', JSON.stringify(ledgerFile));
+
+    let entries = [];
+    try {
+      const data = await fsPromises.readFile(ledgerFile, 'utf-8');
+      console.log('[Global Costs] raw data length:', data.length);
+      const ledger = JSON.parse(data);
+      entries = ledger.entries || [];
+      console.log('[Global Costs] entries count:', entries.length);
+    } catch {
+      entries = [];
+    }
+
+    let totalActual = 0;
+    let totalProjected = 0;
+    const projectBreakdown = {};
+
+    for (const e of entries) {
+      if (e.type === 'projection') {
+        totalProjected += e.estimatedUsd || 0;
+        if (!projectBreakdown[e.projectId]) {
+          projectBreakdown[e.projectId] = { projected: 0, actual: 0, count: 0 };
+        }
+        projectBreakdown[e.projectId].projected += e.estimatedUsd || 0;
+      } else if (e.type === 'actual') {
+        totalActual += e.actualUsd || 0;
+        if (!projectBreakdown[e.projectId]) {
+          projectBreakdown[e.projectId] = { projected: 0, actual: 0, count: 0 };
+        }
+        projectBreakdown[e.projectId].actual += e.actualUsd || 0;
+        projectBreakdown[e.projectId].count += 1;
+      }
+    }
+
+    console.log('[Global Costs] final result:', {
+      totalActual,
+      totalProjected,
+      totalCount: entries.length,
+      projectCount: Object.keys(projectBreakdown).length,
+    });
+
+    res.json({
+      totalActual: Math.round(totalActual * 100) / 100,
+      totalProjected: Math.round(totalProjected * 100) / 100,
+      totalCount: entries.length,
+      projectBreakdown,
+    });
+  } catch (err) {
+    console.error('[Global Costs] Error:', err.message);
+    console.error('[Global Costs] Stack:', err.stack);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 app.use(express.static(publicDir, {
-  setHeaders: (res, path) => {
-    // Disable caching for frontend files so users always get latest code
-    if (path.endsWith('.js') || path.endsWith('.html') || path.endsWith('.css')) {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.js') || filePath.endsWith('.html') || filePath.endsWith('.css')) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
@@ -41,17 +108,14 @@ const upload = multer({
 
 /**
  * Resolve @input1, @input2, ... references in a prompt.
- * Looks up each input index in the inputs map and replaces
- * @inputN with the asset's file path (for file inputs) or description.
  */
 function resolveInputReferences(prompt, inputs = {}) {
   let resolved = prompt;
-  // Match @input1, @input2, etc.
   const refRegex = /@input(\d+)/g;
   resolved = resolved.replace(refRegex, (match, index) => {
     const inputKey = `input${index}`;
     const input = inputs[inputKey];
-    if (!input) return match; // leave unresolved if not found
+    if (!input) return match;
     if (input.filePath) return input.filePath;
     if (input.sourceUrl) return input.sourceUrl;
     return input.prompt || match;
@@ -80,7 +144,7 @@ app.get('/api/models/categories', (req, res) => {
   res.json(['video', 'image', 'audio', 'music', 'text']);
 });
 
-// ---- API: Debug models (show all models with their categories) ----
+// ---- API: Debug models ----
 app.get('/api/models/debug', async (req, res) => {
   try {
     const models = await openrouter.fetchModels(true);
@@ -99,11 +163,13 @@ app.get('/api/models/debug', async (req, res) => {
 app.get('/api/projects', async (req, res) => {
   try {
     const projects = await storage.listProjects();
-    const enriched = await Promise.all(projects.map(async (p) => {
-      const spend = await costTracker.getProjectSpend(p.id);
-      return { ...p, ...spend };
-    }));
-    res.json(enriched);
+    const projectsWithSpend = await Promise.all(
+      projects.map(async (p) => {
+        const spend = await costTracker.getProjectSpend(p.id);
+        return { ...p, ...spend };
+      })
+    );
+    res.json(projectsWithSpend);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -112,8 +178,8 @@ app.get('/api/projects', async (req, res) => {
 app.post('/api/projects', async (req, res) => {
   try {
     const { name, budget } = req.body;
-    const project = await storage.createProject({ name, budget: budget || 50 });
-    res.status(201).json(project);
+    const project = await storage.createProject({ name, budget });
+    res.json(project);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -122,10 +188,10 @@ app.post('/api/projects', async (req, res) => {
 app.get('/api/projects/:id', async (req, res) => {
   try {
     const project = await storage.getProject(req.params.id);
-    const spend = await costTracker.getProjectSpend(req.params.id);
-    res.json({ ...project, ...spend });
+    if (!project) return res.status(404).json({ error: 'Project not found' });
+    res.json(project);
   } catch (err) {
-    res.status(404).json({ error: err.message });
+    res.status(500).json({ error: err.message });
   }
 });
 
@@ -138,45 +204,28 @@ app.get('/api/projects/:id/assets', async (req, res) => {
   }
 });
 
-// ---- API: File upload (for video->video, image->video, audio references) ----
 app.post('/api/upload/:projectId', upload.single('file'), async (req, res) => {
   try {
-    const { projectId } = req.params;
-    const file = req.file;
-    if (!file) return res.status(400).json({ error: 'No file uploaded' });
-
-    // Save as an asset in the project so it can be referenced
-    const asset = await storage.saveAsset(projectId, {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    const filePath = req.file.path;
+    const originalName = req.file.originalname;
+    const asset = await storage.saveAsset(req.params.id, {
       type: 'upload',
-      prompt: `Uploaded: ${file.originalname}`,
-      model: 'local-upload',
-      category: 'upload',
-      status: 'completed',
-      sourceFilePath: file.path,
-      extension: path.extname(file.originalname).slice(1),
-      metadata: { originalName: file.originalname, mimeType: file.mimetype, size: file.size },
+      prompt: originalName,
+      filePath,
+      fileName: originalName,
     });
-
-    res.json({
-      assetId: asset.id,
-      filePath: asset.filePath,
-      originalName: file.originalname,
-      size: file.size,
-    });
+    res.json(asset);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// ---- API: Generate video ----
+// ---- API: Generate ----
 app.post('/api/generate/video', async (req, res) => {
   try {
     const { projectId, prompt, model, durationSeconds, aspectRatio, imagePath, videoPath, seed, inputs } = req.body;
-
-    // Resolve @input1, @input2 references in the prompt
     const resolvedPrompt = resolveInputReferences(prompt, inputs || {});
-
-    // Resolve input file paths for source references
     const resolvedVideoPath = videoPath || (inputs?.input1?.filePath) || null;
     const resolvedImagePath = imagePath || (inputs?.input2?.filePath) || null;
 
@@ -189,7 +238,6 @@ app.post('/api/generate/video', async (req, res) => {
       seed,
     });
 
-    // Return job ID immediately; run generation in background
     job.run().catch((err) => {
       console.error(`Video job ${job.jobId} failed:`, err.message);
     });
@@ -210,11 +258,10 @@ app.post('/api/generate/image', async (req, res) => {
       seed,
     });
 
-    // Return job ID immediately; run generation in background
     job.run().then((result) => {
       console.log(`Image job ${job.jobId} completed:`, result);
     }).catch((err) => {
-      console.error(`Image job ${job.jobId} failed:`, err.message, err.stack);
+      console.error(`Image job ${job.jobId} failed:`, err.message);
     });
 
     res.json({ jobId: job.jobId, status: 'queued' });
@@ -228,13 +275,15 @@ app.post('/api/generate/audio', async (req, res) => {
     const { projectId, prompt, model, mode, durationSeconds, voice, inputs } = req.body;
     const resolvedPrompt = resolveInputReferences(prompt, inputs || {});
     const job = new AudioGenerationJob({
-      projectId, prompt: resolvedPrompt, model, mode: mode || 'tts',
+      projectId, prompt: resolvedPrompt, model,
+      mode: mode || 'tts',
       durationSeconds: durationSeconds || 30,
       voice,
     });
 
-    // Return job ID immediately; run generation in background
-    job.run().catch((err) => {
+    job.run().then((result) => {
+      console.log(`Audio job ${job.jobId} completed:`, result);
+    }).catch((err) => {
       console.error(`Audio job ${job.jobId} failed:`, err.message);
     });
 
@@ -246,23 +295,64 @@ app.post('/api/generate/audio', async (req, res) => {
 
 // ---- API: Jobs ----
 app.get('/api/jobs', (req, res) => {
-  res.json(jobQueue.list().slice(0, 50));
+  const jobs = jobQueue.list();
+  res.json(jobs);
 });
 
 app.get('/api/jobs/:id', (req, res) => {
   const job = jobQueue.get(req.params.id);
-  console.log(`[Job API] GET /api/jobs/${req.params.id} -> ${job ? `found: status=${job.status}, progress=${job.progress}` : 'NOT FOUND'}`);
   if (!job) return res.status(404).json({ error: 'Job not found' });
   res.json(job);
 });
 
 // ---- API: Costs ----
 app.get('/api/costs/:projectId', async (req, res) => {
+  console.log('[Costs/:id] REQUEST for projectId:', req.params.projectId);
   try {
-    const spend = await costTracker.getProjectSpend(req.params.id);
-    const entries = await costTracker.getProjectEntries(req.params.id);
-    res.json({ spend, entries });
+    const logsDir = config.paths?.logsDir || './logs';
+    const ledgerFile = path.join(logsDir, 'cost-ledger.json');
+    console.log('[Costs/:id] ledgerFile:', JSON.stringify(ledgerFile));
+
+    let entries = [];
+    try {
+      const data = await fsPromises.readFile(ledgerFile, 'utf-8');
+      const ledger = JSON.parse(data);
+      entries = ledger.entries || [];
+      console.log('[Costs/:id] entries count:', entries.length);
+    } catch {
+      entries = [];
+    }
+
+    const projectEntries = entries.filter((e) => e.projectId === req.params.projectId);
+
+    let totalActual = 0;
+    let totalProjected = 0;
+    let count = 0;
+    for (const e of projectEntries) {
+      if (e.type === 'actual') {
+        totalActual += e.actualUsd || 0;
+        count += 1;
+      } else if (e.type === 'projection') {
+        totalProjected += e.estimatedUsd || 0;
+      }
+    }
+
+    const project = await storage.getProject(req.params.projectId);
+
+    console.log('[Costs/:id] final:', { totalActual, totalProjected, count: projectEntries.length });
+
+    res.json({
+      spend: {
+        projected: Math.round(totalProjected * 100) / 100,
+        actual: Math.round(totalActual * 100) / 100,
+        count,
+        budget: project?.budget ?? 0,
+      },
+      entries: projectEntries,
+    });
   } catch (err) {
+    console.error('[Costs/:id] Error:', err.message);
+    console.error('[Costs/:id] Stack:', err.stack);
     res.status(500).json({ error: err.message });
   }
 });
@@ -278,12 +368,38 @@ app.get('/api/costs/export/csv', async (req, res) => {
   }
 });
 
+// ---- API: Test simple route ----
+app.get('/api/test-simple', (req, res) => {
+  res.json({ ok: true, message: 'simple route works' });
+});
+
 // ---- API: Asset file download ----
 app.get('/api/projects/:projectId/assets/:assetId/file', async (req, res) => {
   try {
     const filePath = await storage.getAssetFilePath(req.params.projectId, req.params.assetId);
     if (!filePath) return res.status(404).json({ error: 'File not found' });
-    res.download(filePath);
+
+    const ext = path.extname(filePath).toLowerCase();
+    const mimeTypes = {
+      '.mp4': 'video/mp4',
+      '.mov': 'video/quicktime',
+      '.webm': 'video/webm',
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.gif': 'image/gif',
+      '.webp': 'image/webp',
+      '.mp3': 'audio/mpeg',
+      '.wav': 'audio/wav',
+      '.aac': 'audio/aac',
+      '.ogg': 'audio/ogg',
+    };
+    const contentType = mimeTypes[ext] || 'application/octet-stream';
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Disposition', 'inline');
+    res.sendFile(filePath);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -309,258 +425,72 @@ app.patch('/api/projects/:id', async (req, res) => {
   }
 });
 
-// ---- API: Asset delete, rename, star, comments ----
-app.delete('/api/projects/:projectId/assets/:assetId', async (req, res) => {
+// ---- API: Project settings ----
+app.get('/api/projects/:projectId/settings', async (req, res) => {
   try {
-    await storage.deleteAsset(req.params.projectId, req.params.assetId);
+    const settings = await storage.getProjectSettings(req.params.projectId);
+    res.json(settings);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.patch('/api/projects/:projectId/settings', async (req, res) => {
+  try {
+    const { defaultVideoModel, defaultImageModel, defaultAudioModel, defaultSpeechModel, budget } = req.body;
+    const defaultModels = { video: defaultVideoModel, image: defaultImageModel, audio: defaultAudioModel, speech: defaultSpeechModel };
+    await storage.saveProjectSettings(req.params.projectId, { defaultModels, budget });
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.patch('/api/projects/:projectId/assets/:assetId', async (req, res) => {
-  try {
-    const { name } = req.body;
-    const asset = await storage.renameAsset(req.params.projectId, req.params.assetId, name);
-    res.json(asset);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.patch('/api/projects/:projectId/assets/:assetId/star', async (req, res) => {
-  try {
-    const asset = await storage.toggleStarAsset(req.params.projectId, req.params.assetId);
-    res.json(asset);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.get('/api/projects/:projectId/assets/:assetId/comments', async (req, res) => {
-  try {
-    const comments = await storage.getComments(req.params.projectId, req.params.assetId);
-    res.json(comments);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/projects/:projectId/assets/:assetId/comments', async (req, res) => {
-  try {
-    const { text } = req.body;
-    const asset = await storage.addComment(req.params.projectId, req.params.assetId, text);
-    res.json(asset.comments || []);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.patch('/api/projects/:projectId/assets/:assetId/comments/:commentId', async (req, res) => {
-  try {
-    const { text } = req.body;
-    const asset = await storage.editComment(req.params.projectId, req.params.assetId, req.params.commentId, text);
-    res.json(asset.comments || []);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.delete('/api/projects/:projectId/assets/:assetId/comments/:commentId', async (req, res) => {
-  try {
-    const asset = await storage.deleteComment(req.params.projectId, req.params.assetId, req.params.commentId);
-    res.json(asset.comments || []);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// ---- API: Project Settings ----
-// Get project settings (project-level defaults + budget)
-app.get('/api/projects/:projectId/settings', async (req, res) => {
-  try {
-    const project = await storage.getProject(req.params.projectId);
-    res.json({
-      id: project.id,
-      name: project.name,
-      budget: project.budget || 50,
-      defaultModels: {
-        video: project.defaultVideoModel || '',
-        image: project.defaultImageModel || '',
-        audio: project.defaultAudioModel || '',
-        speech: project.defaultSpeechModel || '',
-        text: project.defaultTextModel || '',
-      },
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Save project settings (default models + budget)
-app.patch('/api/projects/:projectId/settings', async (req, res) => {
-  try {
-    const { defaultVideoModel, defaultImageModel, defaultAudioModel, defaultSpeechModel, defaultTextModel, budget } = req.body;
-
-    const updates = {};
-    if (defaultVideoModel !== undefined) updates.defaultVideoModel = defaultVideoModel;
-    if (defaultImageModel !== undefined) updates.defaultImageModel = defaultImageModel;
-    if (defaultAudioModel !== undefined) updates.defaultAudioModel = defaultAudioModel;
-    if (defaultSpeechModel !== undefined) updates.defaultSpeechModel = defaultSpeechModel;
-    if (defaultTextModel !== undefined) updates.defaultTextModel = defaultTextModel;
-    if (budget !== undefined) updates.budget = parseFloat(budget);
-
-    const project = await storage.updateProject(req.params.projectId, updates);
-    res.json({
-      success: true,
-      message: 'Project settings saved successfully',
-      project: {
-        id: project.id,
-        name: project.name,
-        budget: project.budget,
-        defaultModels: {
-          video: project.defaultVideoModel || '',
-          image: project.defaultImageModel || '',
-          audio: project.defaultAudioModel || '',
-          speech: project.defaultSpeechModel || '',
-          text: project.defaultTextModel || '',
-        },
-      },
-    });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 // ---- API: Settings ----
-// Get settings
 app.get('/api/settings', async (req, res) => {
   try {
-    // Read .env file
-    let envContent = '';
-    try {
-      envContent = fs.readFileSync('.env', 'utf-8');
-    } catch {
-      envContent = '';
-    }
-
-    const apiKeyMatch = envContent.match(/^OPENROUTER_API_KEY=(.*)$/m);
-    const hasApiKey = !!apiKeyMatch && apiKeyMatch[1] && apiKeyMatch[1] !== 'your_openrouter_api_key_here';
-
-    // Read default models from .env
-    const defaultVideoMatch = envContent.match(/^DEFAULT_VIDEO_MODEL=(.*)$/m);
-    const defaultImageMatch = envContent.match(/^DEFAULT_IMAGE_MODEL=(.*)$/m);
-    const defaultAudioMatch = envContent.match(/^DEFAULT_AUDIO_MODEL=(.*)$/m);
-    const defaultSpeechMatch = envContent.match(/^DEFAULT_SPEECH_MODEL=(.*)$/m);
-    const defaultTextMatch = envContent.match(/^DEFAULT_TEXT_MODEL=(.*)$/m);
-
-    res.json({
-      provider: 'openrouter',
-      hasApiKey,
-      defaultModels: {
-        video: defaultVideoMatch ? defaultVideoMatch[1].trim() : '',
-        image: defaultImageMatch ? defaultImageMatch[1].trim() : '',
-        audio: defaultAudioMatch ? defaultAudioMatch[1].trim() : '',
-        speech: defaultSpeechMatch ? defaultSpeechMatch[1].trim() : '',
-        text: defaultTextMatch ? defaultTextMatch[1].trim() : '',
-      },
-    });
+    const settings = await storage.getSettings();
+    res.json(settings);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Save API key
 app.post('/api/settings/api-key', async (req, res) => {
   try {
     const { apiKey } = req.body;
-    if (!apiKey) {
-      return res.status(400).json({ error: 'API key is required' });
-    }
-
-    // Read existing .env
-    let envContent = '';
-    try {
-      envContent = fs.readFileSync('.env', 'utf-8');
-    } catch {
-      envContent = '';
-    }
-
-    // Replace or add OPENROUTER_API_KEY
-    if (envContent.includes('OPENROUTER_API_KEY=')) {
-      envContent = envContent.replace(
-        /^OPENROUTER_API_KEY=.*$/m,
-        `OPENROUTER_API_KEY=${apiKey}`
-      );
-    } else {
-      envContent += `\nOPENROUTER_API_KEY=${apiKey}`;
-    }
-
-    fs.writeFileSync('.env', envContent);
-
-    res.json({ success: true, message: 'API key saved successfully' });
+    await storage.saveApiKey(apiKey);
+    res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Save default models
 app.post('/api/settings/default-models', async (req, res) => {
   try {
     const { video, image, audio, speech, text } = req.body;
-
-    // Read existing .env
-    let envContent = '';
-    try {
-      envContent = fs.readFileSync('.env', 'utf-8');
-    } catch {
-      envContent = '';
-    }
-
-    // Helper to set or add a key
-    const setEnvKey = (content, key, value) => {
-      const regex = new RegExp(`^${key}=.*$`, 'm');
-      if (content.includes(`${key}=`)) {
-        return content.replace(regex, `${key}=${value}`);
-      }
-      return content ? content + `\n${key}=${value}` : `${key}=${value}`;
-    };
-
-    envContent = setEnvKey(envContent, 'DEFAULT_VIDEO_MODEL', video || '');
-    envContent = setEnvKey(envContent, 'DEFAULT_IMAGE_MODEL', image || '');
-    envContent = setEnvKey(envContent, 'DEFAULT_AUDIO_MODEL', audio || '');
-    envContent = setEnvKey(envContent, 'DEFAULT_SPEECH_MODEL', speech || '');
-    envContent = setEnvKey(envContent, 'DEFAULT_TEXT_MODEL', text || '');
-
-    fs.writeFileSync('.env', envContent);
-
-    res.json({ success: true, message: 'Default models saved successfully' });
+    await storage.saveDefaultModels({ video, image, audio, speech, text });
+    res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
-// Chat / text generation - proxy to OpenRouter /chat/completions
+// ---- API: Chat completions proxy ----
 app.post('/api/chat/completions', async (req, res) => {
   try {
     const { model, messages, temperature, max_tokens, stream } = req.body;
-
-    // Read OpenRouter API key from .env
     let envContent = '';
     try {
       envContent = fs.readFileSync('.env', 'utf-8');
     } catch {
       envContent = '';
     }
-
     const apiKeyMatch = envContent.match(/^OPENROUTER_API_KEY=(.*)$/m);
     const apiKey = apiKeyMatch ? apiKeyMatch[1].trim() : '';
-
     if (!apiKey) {
       return res.status(400).json({ error: 'OpenRouter API key not configured' });
     }
-
     const response = await openrouter.fetchWithTimeout(`${config.openrouter.baseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -577,12 +507,10 @@ app.post('/api/chat/completions', async (req, res) => {
         stream: false,
       }),
     }, 120000);
-
     if (!response.ok) {
       const errorText = await response.text();
       throw new Error(`OpenRouter API error: ${response.status} ${errorText}`);
     }
-
     const data = await response.json();
     res.json(data);
   } catch (err) {

@@ -177,7 +177,8 @@ class OpenRouterClient {
         : modelIdOrModel;
 
     if (!model) return { error: 'Model not found', estimatedUsd: 0 };
-    return { estimatedUsd: estimateCost(model, opts), modelId: model.id };
+    const requestPrice = parseFloat(model.pricing?.request || '0');
+    return { estimatedUsd: requestPrice, modelId: model.id };
   }
 
   /**
@@ -313,33 +314,61 @@ class OpenRouterClient {
 
   /**
    * Poll a video generation job via OpenRouter's dedicated video API.
-   * GET /api/v1/videos/{jobId}
+   * GET <polling_url> (returned by POST /videos)
+   *
+   * OpenRouter statuses: pending, in_progress, completed, failed, cancelled, expired
+   * On completed, returns the download URL from unsigned_urls[0] (auth required)
+   * or urls[0] (signed, no auth needed), plus usage.cost for cost tracking.
+   *
+   * @param jobId - The video job ID
+   * @param pollingUrl - The absolute polling URL from the submit response
+   * @param maxAttempts - Max poll attempts (default 60, ~5 min at 5s interval)
+   * @returns { url: string, usageCost: number | null }
    */
-  async pollJob(jobId, maxAttempts = 60) {
+  async pollJob(jobId, pollingUrl, maxAttempts = 60) {
+    const pollUrl = pollingUrl || `${this.baseUrl}/videos/${jobId}`;
     for (let i = 0; i < maxAttempts; i++) {
       await new Promise((r) => setTimeout(r, 5000));
       try {
-        const response = await fetch(`${this.baseUrl}/videos/${jobId}`, {
+        const response = await fetch(pollUrl, {
           headers: await this.headers(),
         });
         if (!response.ok) {
           throw new Error(`Poll failed: ${response.status}`);
         }
         const status = await response.json();
-        if (status.status === 'completed' || status.status === 'succeeded') {
-          return status.video_url || status.output_url || status.url || status.data?.[0]?.url;
+
+        // Terminal success
+        if (status.status === 'completed') {
+          const downloadUrl = status.unsigned_urls?.[0] || status.urls?.[0] || status.video_url || status.output_url || status.url;
+          const usageCost = status.usage?.cost !== undefined ? parseFloat(status.usage.cost) : null;
+          return { url: downloadUrl, usageCost };
         }
-        if (status.status === 'failed' || status.status === 'error') {
+
+        // Terminal failures — surface OpenRouter's error verbatim
+        if (status.status === 'failed') {
           throw new Error(`Generation failed: ${status.error || 'unknown'}`);
         }
-        // Still processing, continue polling
-        console.log(`[OpenRouter] Poll job ${jobId} still processing: status=${status.status}`);
+        if (status.status === 'cancelled') {
+          throw new Error(`Generation cancelled: ${status.error || 'unknown'}`);
+        }
+        if (status.status === 'expired') {
+          throw new Error(`Generation expired: ${status.error || 'unknown'}`);
+        }
+
+        // Still processing — continue polling
+        const detail = status.status_detail ? ` (${status.status_detail})` : '';
+        const progress = status.progress !== undefined ? ` ${status.progress}%` : '';
+        console.log(`[OpenRouter] Poll job ${jobId} still processing: status=${status.status}${detail}${progress}`);
       } catch (err) {
-        if (err.message.includes('Generation failed')) throw err;
-        // Other poll errors - continue trying
+        if (err.message.includes('Generation failed') || err.message.includes('Generation cancelled') || err.message.includes('Generation expired')) {
+          throw err;
+        }
+        // Other poll errors — continue trying
+        console.warn(`[OpenRouter] Poll attempt ${i + 1} for job ${jobId} encountered error: ${err.message}`);
       }
     }
-    throw new Error('Generation timed out');
+    throw new Error('Generation timed out — OpenRouter did not complete within the polling window.');
   }
 
   /**

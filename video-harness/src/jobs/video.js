@@ -34,6 +34,7 @@ export class VideoGenerationJob {
 
   async run() {
     const job = this.jobId;
+    let actualUsd = null;
 
     try {
       // 1. Cost projection
@@ -83,9 +84,13 @@ export class VideoGenerationJob {
       // If it's an async job, poll for result
       if (result.jobId && !result.url && !result.b64Json) {
         jobQueue.update(job, { status: 'running', progress: 70 });
-        const resultUrl = await openrouter.pollJob(result.jobId);
-        if (resultUrl) {
-          result.url = resultUrl;
+        const pollResult = await openrouter.pollJob(result.jobId, result.pollingUrl);
+        if (pollResult.url) {
+          result.url = pollResult.url;
+        }
+        // Capture actual cost from OpenRouter usage.cost
+        if (pollResult.usageCost !== null && pollResult.usageCost !== undefined) {
+          actualUsd = pollResult.usageCost;
         }
       }
 
@@ -103,6 +108,10 @@ export class VideoGenerationJob {
         } catch (dlErr) {
           console.warn('Failed to download media from OpenRouter:', dlErr.message);
         }
+      }
+
+      if (!fileBuffer) {
+        throw new Error('No media file was returned by OpenRouter. The generation may still be processing on OpenRouter\'s side — please retry.');
       }
 
       const asset = await storage.saveAsset(this.projectId, {
@@ -126,7 +135,7 @@ export class VideoGenerationJob {
         category: 'video',
         type: 'actual',
         estimatedUsd: projection.estimatedUsd,
-        actualUsd: projection.estimatedUsd, // OpenRouter actual may differ; proxy for v1
+        actualUsd: actualUsd ?? projection.estimatedUsd,
         assetId: asset.id,
         metadata: { prompt: this.prompt },
       });
