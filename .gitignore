@@ -6,6 +6,10 @@ node_modules/
 .env.local
 .env.*.local
 
+# Logs / runtime data
+video-harness/logs/
+video-harness/projects/
+
 # OS / editor junk
 .DS_Store
 .vscode/*
